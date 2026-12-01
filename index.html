@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Merry Christmas · 粒子圣诞树</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #02040c; }
+  canvas { display: block; }
+  .hidden { opacity: 0 !important; pointer-events: none !important; visibility: hidden !important; }
+
+  /* 挂在树上的贺卡挂饰，位置由 JS 每帧跟随 3D 旋转计算 */
+  #launcher {
+    position: absolute; left: 50%; top: 50%;
+    transform: translate(-50%, -50%);
+    display: flex; flex-direction: column; align-items: center;
+    cursor: pointer; z-index: 6; color: #ffe4a3;
+    font: 400 12px Georgia, "Times New Roman", serif;
+    text-shadow: 0 0 12px rgba(255,190,80,.75);
+    user-select: none; transition: opacity .18s linear;
+  }
+  .env {
+    width: 48px; height: 33px; border-radius: 4px; position: relative;
+    background: linear-gradient(160deg, #fff5d8, #e8c98a);
+    box-shadow: 0 0 20px rgba(255,200,110,.6), 0 5px 14px rgba(0,0,0,.5);
+    animation: sway 3.4s ease-in-out infinite;
+    transform-origin: 50% -16px;
+  }
+  .env::before {
+    content: ""; position: absolute; left: 50%; bottom: 100%;
+    width: 1px; height: 16px;
+    background: linear-gradient(rgba(255,220,150,0), rgba(255,220,150,.85));
+  }
+  .flap {
+    position: absolute; top: 0; left: 0; width: 0; height: 0;
+    border-left: 24px solid transparent; border-right: 24px solid transparent;
+    border-top: 17px solid #f4dda7; border-radius: 4px;
+  }
+  .seal {
+    position: absolute; left: 50%; top: 17px; transform: translateX(-50%);
+    width: 13px; height: 13px; border-radius: 50%;
+    background: #b33737; box-shadow: 0 0 10px rgba(210,70,70,.65);
+    color: #ffe8d0; font: 400 9px Georgia, serif; line-height: 13px; text-align: center;
+  }
+  .hint { font-size: 11px; opacity: 0; transition: opacity .2s; margin-top: 5px; white-space: nowrap; }
+  #launcher:hover .hint { opacity: .95; }
+  @keyframes sway { 0%,100% { transform: rotate(-5deg); } 50% { transform: rotate(5deg); } }
+
+  .overlay {
+    position: absolute; inset: 0; z-index: 20; display: flex;
+    align-items: center; justify-content: center;
+    background: rgba(2,4,12,.74); backdrop-filter: blur(5px);
+    transition: opacity .35s ease;
+  }
+  .card, .editor-panel {
+    width: min(560px, 90vw); max-height: 84vh; overflow: auto;
+    transition: transform .45s cubic-bezier(.2,.9,.25,1), opacity .35s ease;
+    transform: translateY(20px) scale(.94) rotateX(-8deg); opacity: 0;
+  }
+  .overlay.show .card, .overlay.show .editor-panel { transform: none; opacity: 1; }
+  .card {
+    position: relative; padding: 34px 38px 30px; border-radius: 14px;
+    background: #f7f0df; color: #26334a;
+    box-shadow: 0 26px 80px rgba(0,0,0,.65), inset 0 0 0 1px rgba(180,140,70,.4);
+  }
+  .card::before {
+    content: ""; position: absolute; inset: 9px; border: 1px solid rgba(170,130,60,.35);
+    border-radius: 9px; pointer-events: none;
+  }
+  .close {
+    position: absolute; top: 10px; right: 14px; z-index: 2;
+    border: none; background: none; color: #9a8355; font-size: 24px; cursor: pointer;
+  }
+  .kicker { text-align: center; font: 400 11px Georgia, serif; letter-spacing: .32em; color: #a8863f; }
+  .card h1 { margin: 12px 0 20px; text-align: center; font: 500 26px Georgia, serif; color: #1e2b42; }
+  .letter-body { white-space: pre-wrap; font: 400 15px/1.9 Georgia, "Microsoft YaHei", serif; color: #34415a; }
+  .letter-images { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+  .letter-images img { max-width: 100%; max-height: 240px; border-radius: 8px; box-shadow: 0 4px 14px rgba(0,0,0,.2); }
+  .sign { margin-top: 24px; text-align: right; font: italic 14px Georgia, serif; color: #7a6645; }
+  .card-actions { display: flex; gap: 12px; justify-content: center; margin-top: 28px; }
+  .card-actions button {
+    padding: 8px 18px; border: 1px solid #b99a5e; border-radius: 20px;
+    background: transparent; color: #8a6d34; font: 400 13px Georgia, serif; cursor: pointer;
+  }
+  .card-actions button:hover { background: rgba(185,154,94,.12); }
+  .editor-panel {
+    padding: 26px 28px; border-radius: 14px; color: #ecdfc4;
+    background: #101a2b; border: 1px solid rgba(255,205,110,.35);
+    box-shadow: 0 24px 80px rgba(0,0,0,.7);
+  }
+  .editor-panel h2 { margin: 0 0 18px; font: 500 18px Georgia, serif; color: #ffe0a0; }
+  .editor-panel label { display: block; margin: 12px 0 5px; font-size: 12px; color: #b6a07a; }
+  .editor-panel input[type=text], .editor-panel textarea {
+    width: 100%; box-sizing: border-box; padding: 9px 11px; border-radius: 7px;
+    border: 1px solid rgba(255,205,110,.28); background: #0a1220; color: #f3e8ce;
+    font: 400 14px/1.6 Georgia, "Microsoft YaHei", serif; resize: vertical;
+  }
+  .editor-panel textarea { min-height: 150px; }
+  .thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .thumb { position: relative; }
+  .thumb img { width: 76px; height: 76px; object-fit: cover; border-radius: 6px; }
+  .thumb button {
+    position: absolute; top: -5px; right: -5px; width: 18px; height: 18px;
+    border: none; border-radius: 50%; background: #b33737; color: #fff;
+    font-size: 12px; line-height: 18px; cursor: pointer;
+  }
+  .editor-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 22px; }
+  .editor-actions button {
+    padding: 8px 20px; border-radius: 20px; cursor: pointer;
+    font: 400 13px Georgia, serif;
+  }
+  .btn-save { border: 1px solid #d8b36a; background: rgba(216,179,106,.16); color: #ffe0a0; }
+  .btn-cancel { border: 1px solid rgba(255,255,255,.2); background: transparent; color: #cbbd9d; }
+  .toast {
+    position: absolute; left: 50%; bottom: 6%; transform: translateX(-50%);
+    z-index: 30; padding: 10px 22px; border-radius: 22px;
+    background: rgba(16,26,43,.94); border: 1px solid rgba(255,205,110,.4);
+    color: #ffe0a0; font: 400 13px Georgia, "Microsoft YaHei", serif;
+    opacity: 0; pointer-events: none; transition: opacity .3s;
+  }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div id="launcher" role="button" tabindex="0" aria-label="打开挂在树上的贺卡">
+  <div class="env"><div class="flap"></div><div class="seal">♥</div></div>
+  <span class="hint">点我打开贺卡</span>
+</div>
+
+<div id="cardOverlay" class="overlay hidden">
+  <div class="card" id="card">
+    <button class="close" id="closeCard" aria-label="关闭">&times;</button>
+    <div class="kicker">Merry Christmas</div>
+    <h1 id="cardTitle"></h1>
+    <div class="letter-body" id="cardBody"></div>
+    <div class="letter-images" id="cardImages"></div>
+    <div class="sign" id="cardSign"></div>
+    <div class="card-actions" id="cardActions">
+      <button id="editBtn">✎ 编辑贺卡</button>
+      <button id="shareBtn">↗ 生成分享文件</button>
+    </div>
+  </div>
+</div>
+
+<div id="editOverlay" class="overlay hidden">
+  <div class="editor-panel">
+    <h2>编辑模式</h2>
+    <label for="inTitle">标题</label>
+    <input type="text" id="inTitle" maxlength="60">
+    <label for="inBody">正文（支持换行）</label>
+    <textarea id="inBody"></textarea>
+    <label for="inSign">落款</label>
+    <input type="text" id="inSign" maxlength="60">
+    <label for="inImages">插入图片（可多选）</label>
+    <input type="file" id="inImages" accept="image/*" multiple>
+    <div class="thumbs" id="thumbs"></div>
+    <div class="editor-actions">
+      <button class="btn-cancel" id="cancelEdit">取消</button>
+      <button class="btn-save" id="saveEdit">保存</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script id="cardData" type="application/json">null</script>
+<script>
+(() => {
+  'use strict';
+  const cv = document.getElementById('scene');
+  const ctx = cv.getContext('2d', { alpha: false });
+  const LAUNCH = document.getElementById('launcher');
+  const TAU = Math.PI * 2;
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  let W = 0, H = 0, DPR = 1, base = 1, bg = null;
+
+  const GREENS = [[46,120,74],[62,150,94],[86,176,110],[34,96,62],[120,196,130]];
+  const LIGHTS = [[255,72,72],[255,196,64],[96,180,255],[255,110,200],[255,240,150]];
+  const H3 = 380, R3 = 190;
+  // 贺卡挂点在树上的 3D 坐标（相对树中心，随树一起旋转）
+  const CARD3D = { x: 55, y: 55, z: 38 };
+  // 礼物盒的 3D 坐标，围着树底摆放，同样随树旋转
+  const gifts3D = [
+    { x:-72, y:-H3*0.5-16, z: 14, w:26, h:34, c:[220,110,110] },
+    { x: 18, y:-H3*0.5-20, z:-10, w:34, h:40, c:[120,190,235] },
+    { x: 76, y:-H3*0.5-13, z: 22, w:22, h:28, c:[235,185,105] }
+  ];
+  let tree = [], stars = [], snow = [], sparks = [];
+
+  function sprite(rgb, size) {
+    const s = Math.ceil(size * 6);
+    const c = document.createElement('canvas');
+    c.width = c.height = s;
+    const g = c.getContext('2d');
+    const [r, gg, b] = rgb;
+    const grd = g.createRadialGradient(s/2, s/2, 0, s/2, s/2, s/2);
+    grd.addColorStop(0, 'rgba(255,255,255,1)');
+    grd.addColorStop(0.12, 'rgba(' + r + ',' + gg + ',' + b + ',0.95)');
+    grd.addColorStop(0.32, 'rgba(' + r + ',' + gg + ',' + b + ',0.32)');
+    grd.addColorStop(1, 'rgba(' + r + ',' + gg + ',' + b + ',0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, s, s);
+    return { img: c, size: s };
+  }
+
+  const greenSprites = GREENS.map(c => sprite(c, 3));
+  const lightSprites = LIGHTS.map(c => sprite(c, 4.2));
+  const goldSprite = sprite([255,205,110], 4.5);
+  const snowSprite = sprite([210,230,255], 2.4);
+  const barkSprite = sprite([125,84,52], 3);
+
+  function makeBg() {
+    const c = document.createElement('canvas');
+    c.width = Math.floor(W * DPR);
+    c.height = Math.floor(H * DPR);
+    const g = c.getContext('2d');
+    g.scale(DPR, DPR);
+    g.fillStyle = '#02040c';
+    g.fillRect(0, 0, W, H);
+    const grd = g.createRadialGradient(W/2, H*0.6, 20, W/2, H*0.6, Math.max(W,H)*0.75);
+    grd.addColorStop(0, '#0c1b2e');
+    grd.addColorStop(0.45, '#060c18');
+    grd.addColorStop(1, '#02040c');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, W, H);
+    bg = c;
+  }
+
+  function build() {
+    tree = [];
+    for (let i = 0; i < 2000; i++) {
+      const layer = Math.floor(Math.random() * 13);
+      const h = (layer + Math.random() * 0.9) / 13;
+      const r = (1 - h) * R3 * rnd(0.55, 1.06) * (1 + 0.05 * Math.sin(h * TAU * 4.5));
+      const a = Math.random() * TAU;
+      const light = Math.random() < 0.11;
+      const idx = (Math.random() * (light ? LIGHTS.length : GREENS.length)) | 0;
+      tree.push({
+        x: Math.cos(a) * r + rnd(-3, 3),
+        y: h * H3 - H3 * 0.5 + rnd(-3, 3),
+        z: Math.sin(a) * r + rnd(-3, 3),
+        sp: light ? lightSprites[idx] : greenSprites[idx],
+        light: light,
+        ph: Math.random() * TAU,
+        sz: light ? rnd(0.85, 1.35) : rnd(0.7, 1.15),
+        sx: rnd(-W, W), sy: rnd(-H, H)
+      });
+    }
+    for (let i = 0; i < 90; i++) {
+      tree.push({
+        x: rnd(-10, 10), y: rnd(-H3*0.5 - 52, -H3*0.5 + 6), z: rnd(-10, 10),
+        sp: barkSprite, light: false, ph: 0, sz: rnd(0.7, 1.1),
+        sx: rnd(-W, W), sy: rnd(-H, H)
+      });
+    }
+    stars = [];
+    for (let i = 0; i < 140; i++) {
+      stars.push({ x: Math.random()*W, y: Math.random()*H*0.8, r: rnd(0.3,1.3), a: rnd(0.15,0.7), ph: Math.random()*TAU });
+    }
+    snow = [];
+    for (let i = 0; i < 260; i++) {
+      snow.push({ x: Math.random()*W, y: Math.random()*H, s: rnd(0.6,2.2), v: rnd(18,55), ph: Math.random()*TAU, sw: rnd(6,22) });
+    }
+    sparks = [];
+    for (let i = 0; i < 90; i++) {
+      sparks.push({ a: Math.random()*TAU, r: rnd(120,300), y: rnd(-H3*0.5, H3*0.6), v: rnd(8,26), ph: Math.random()*TAU, sz: rnd(0.5,1.1) });
+    }
+  }
+
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    cv.width = Math.floor(W * DPR);
+    cv.height = Math.floor(H * DPR);
+    cv.style.width = W + 'px';
+    cv.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    base = Math.max(0.6, Math.min(1.4, Math.min(W/1000, H/780)));
+    makeBg();
+    build();
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  function starPath(x, y, r, points) {
+    ctx.beginPath();
+    for (let i = 0; i < points * 2; i++) {
+      const a = -Math.PI/2 + i * Math.PI / points;
+      const rr = i % 2 === 0 ? r : r * 0.44;
+      const px = x + Math.cos(a) * rr, py = y + Math.sin(a) * rr;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+  }
+
+  function drawRibbon(t, cos, sin, cy, f, ease) {
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineWidth = 1.4 * base;
+    const cols = ['rgba(255,205,110,0.28)', 'rgba(255,110,160,0.20)', 'rgba(120,200,255,0.18)'];
+    for (let k = 0; k < 3; k++) {
+      ctx.beginPath();
+      for (let i = 0; i <= 140; i++) {
+        const h = i / 140;
+        const r = (1 - h) * R3 * 1.02;
+        const a = h * TAU * 3.4 + t * 0.35 + k * TAU / 3;
+        const x = Math.cos(a) * r, z = Math.sin(a) * r;
+        const rx = x * cos - z * sin, rz = x * sin + z * cos;
+        const sc = f / (f + rz) * base;
+        const px = W/2 + rx * sc;
+        const py = cy - (h * H3 - H3*0.5) * sc + rz * sc * 0.13;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = cols[k];
+      ctx.stroke();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  function drawTopStar(t, cy, f, ease) {
+    const sc = f * base / (f + 0);
+    const x = W/2, y = cy - (H3*0.5 + 26) * sc;
+    const pulse = 0.85 + 0.15 * Math.sin(t * 2.5);
+    const size = 22 * sc;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = ease * pulse;
+    ctx.drawImage(goldSprite.img, x - size*2, y - size*2, size*4, size*4);
+    ctx.globalAlpha = ease;
+    ctx.fillStyle = 'rgba(255,242,195,0.95)';
+    starPath(x, y, size * 0.62, 5);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,220,130,0.5)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x - size*2.4, y); ctx.lineTo(x + size*2.4, y);
+    ctx.moveTo(x, y - size*2.4); ctx.lineTo(x, y + size*2.4);
+    ctx.stroke();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+  }
+
+  // 礼物跟随 3D 旋转：线框礼盒 + 丝带 + 蝴蝶结光点
+  function drawGift(it, t, ease) {
+    const g = it.gift;
+    const w = g.w * it.sc, h = g.h * it.sc;
+    const x = it.px, yBottom = it.py;
+    const y0 = yBottom - h;
+    const [r, gg, b] = g.c;
+    const shimmer = (0.55 + 0.2 * Math.sin(t * 1.6 + g.x)) * ease;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = 'rgba(' + r + ',' + gg + ',' + b + ',' + shimmer + ')';
+    ctx.lineWidth = 1.1 * it.sc;
+    ctx.strokeRect(x - w/2, y0, w, h);
+    ctx.strokeStyle = 'rgba(255,220,145,' + (shimmer * 0.9) + ')';
+    ctx.lineWidth = 1.4 * it.sc;
+    ctx.beginPath();
+    ctx.moveTo(x, y0); ctx.lineTo(x, yBottom);
+    ctx.moveTo(x - w/2, y0 + h*0.42); ctx.lineTo(x + w/2, y0 + h*0.42);
+    ctx.stroke();
+    const sz = goldSprite.size * 0.5 * it.sc;
+    ctx.globalAlpha = shimmer;
+    ctx.drawImage(goldSprite.img, x - sz/2, y0 - sz/2, sz, sz);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  let ang = 0, prev = performance.now();
+  const start = prev;
+
+  function frame(now) {
+    const t = (now - start) / 1000;
+    const dt = Math.min((now - prev) / 1000, 0.05);
+    prev = now;
+    ang += dt * 0.22;
+    const intro = Math.min(1, t / 2.6);
+    const ease = 1 - Math.pow(1 - intro, 3);
+    const cy = H * 0.60;
+    const f = 620;
+
+    ctx.drawImage(bg, 0, 0, W, H);
+
+    for (const s of stars) {
+      ctx.globalAlpha = s.a * (0.6 + 0.4 * Math.sin(t * 1.5 + s.ph));
+      ctx.fillStyle = '#cfe3ff';
+      ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, TAU); ctx.fill();
+    }
+
+    for (const s of snow) {
+      s.y += s.v * dt;
+      s.x += Math.sin(t * 1.3 + s.ph) * s.sw * dt;
+      if (s.y > H + 10) { s.y = -10; s.x = Math.random() * W; }
+      ctx.globalAlpha = 0.25 + 0.45 * Math.pow(Math.sin(t * 2 + s.ph), 2);
+      const sz = snowSprite.size * s.s * 0.6;
+      ctx.drawImage(snowSprite.img, s.x - sz/2, s.y - sz/2, sz, sz);
+    }
+
+    for (const p of sparks) {
+      p.y -= p.v * dt;
+      if (p.y < -H3*0.5 - 40) { p.y = H3*0.6; p.a = Math.random() * TAU; }
+      const a = p.a + t * 0.05;
+      const r = p.r * (0.9 + 0.1 * Math.sin(t + p.ph));
+      const x = W/2 + Math.cos(a) * r * base;
+      const y = cy - p.y * base;
+      ctx.globalAlpha = 0.18 + 0.22 * Math.pow(Math.sin(t * 2 + p.ph), 2);
+      const sz = goldSprite.size * p.sz * 0.35;
+      ctx.drawImage(goldSprite.img, x - sz/2, y - sz/2, sz, sz);
+    }
+
+    const groundY = cy + H3 * 0.5 * base + 6;
+    ctx.globalCompositeOperation = 'lighter';
+    const gg = ctx.createRadialGradient(W/2, groundY, 0, W/2, groundY, 260*base);
+    gg.addColorStop(0, 'rgba(255,190,90,0.16)');
+    gg.addColorStop(1, 'rgba(255,190,90,0)');
+    ctx.fillStyle = gg;
+    ctx.beginPath(); ctx.ellipse(W/2, groundY, 260*base, 42*base, 0, 0, TAU); ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = ease;
+
+    const cos = Math.cos(ang), sin = Math.sin(ang);
+    const arr = [];
+    for (const p of tree) {
+      const rx = p.x * cos - p.z * sin;
+      const rz = p.x * sin + p.z * cos;
+      const sc = f / (f + rz) * base;
+      arr.push({ p, rz, px: W/2 + rx * sc, py: cy - p.y * sc + rz * sc * 0.13, sc });
+    }
+    // 礼物加入同一深度排序，转到树后面时会自然被前面的粒子遮挡
+    for (const g of gifts3D) {
+      const rx = g.x * cos - g.z * sin;
+      const rz = g.x * sin + g.z * cos;
+      const sc = f / (f + rz) * base;
+      arr.push({ gift: g, rz, px: W/2 + rx * sc, py: cy - g.y * sc + rz * sc * 0.13, sc });
+    }
+    arr.sort((a, b) => b.rz - a.rz);
+    for (const it of arr) {
+      if (it.gift) { drawGift(it, t, ease); continue; }
+      const p = it.p;
+      const x = p.sx + (it.px - p.sx) * ease;
+      const y = p.sy + (it.py - p.sy) * ease;
+      const sz = p.sp.size * p.sz * it.sc * 0.55;
+      const twinkle = p.light ? 0.55 + 0.45 * Math.pow(Math.sin(t * 3 + p.ph), 2) : 0.8;
+      ctx.globalAlpha = ease * twinkle * Math.min(1, 0.5 + it.sc * 0.4);
+      ctx.drawImage(p.sp.img, x - sz/2, y - sz/2, sz, sz);
+    }
+    ctx.globalAlpha = ease;
+
+    drawRibbon(t, cos, sin, cy, f, ease);
+    drawTopStar(t, cy, f, ease);
+
+    // 贺卡挂饰跟随 3D 旋转定位
+    const crx = CARD3D.x * cos - CARD3D.z * sin;
+    const crz = CARD3D.x * sin + CARD3D.z * cos;
+    const csc = f / (f + crz) * base;
+    const cpx = W/2 + crx * csc;
+    const cpy = cy - CARD3D.y * csc + crz * csc * 0.13;
+    const cScale = Math.max(0.55, Math.min(1.15, csc));
+    const depthAlpha = crz > 60 ? 0.34 : (crz > 0 ? 0.72 : 1);
+    LAUNCH.style.left = cpx + 'px';
+    LAUNCH.style.top = cpy + 'px';
+    LAUNCH.style.transform = 'translate(-50%,-50%) scale(' + cScale.toFixed(3) + ')';
+    LAUNCH.style.opacity = (depthAlpha * ease).toFixed(3);
+    LAUNCH.style.zIndex = crz < 0 ? '7' : '3';
+
+    ctx.textAlign = 'center';
+    const titleSize = Math.round(Math.max(22, Math.min(46, W * 0.045)));
+    ctx.font = '500 ' + titleSize + 'px Georgia, "Times New Roman", serif';
+    ctx.shadowColor = 'rgba(255,190,80,0.8)';
+    ctx.shadowBlur = 24;
+    ctx.fillStyle = '#ffe4a3';
+    ctx.globalAlpha = ease;
+    ctx.fillText('Merry Christmas', W/2, H * 0.91);
+    ctx.shadowBlur = 0;
+    ctx.font = '400 ' + Math.round(Math.max(11, Math.min(15, W * 0.014))) + 'px Georgia, serif';
+    ctx.fillStyle = 'rgba(255,220,160,0.65)';
+    ctx.fillText('Wish you a warm winter', W/2, H * 0.945);
+    ctx.globalAlpha = 1;
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  // ===== 贺卡：查看 / 编辑 / 生成可转发的独立文件 =====
+  const KEY = 'xmas-card-v1';
+  const DEFAULT_CARD = {
+    title: 'Merry Christmas',
+    body: '又到圣诞节了。\n\n这一年里，谢谢你陪我走过那么多普通的日子——那些一起赶作业、熬夜、发呆的晚上，现在想起来都亮晶晶的。\n\n愿这棵树上的每一点光，都替我说一句：有你在，真好。\n\n圣诞快乐，愿你被世界温柔以待。',
+    sign: '—— 一直惦记你的人',
+    images: []
+  };
+  let isShared = false;
+  function loadCard() {
+    // 分享版：内容直接内嵌在文件里，对方打开就是定稿
+    try {
+      const el = document.getElementById('cardData');
+      if (el && el.textContent.trim()) {
+        const embedded = JSON.parse(el.textContent);
+        if (embedded && embedded.title !== undefined) {
+          isShared = true;
+          return Object.assign({}, DEFAULT_CARD, embedded);
+        }
+      }
+    } catch (e) { /* 内嵌数据无效则忽略 */ }
+    // 自己的版本：读本机保存的内容
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (raw) return Object.assign({}, DEFAULT_CARD, JSON.parse(raw));
+    } catch (e) { /* file:// 下若被禁用则用默认内容 */ }
+    return Object.assign({}, DEFAULT_CARD);
+  }
+  let card = loadCard();
+  function saveCard() {
+    try { localStorage.setItem(KEY, JSON.stringify(card)); }
+    catch (e) { toast('浏览器存储空间不足，内容可能未能保存。可以少放几张图片。'); }
+  }
+  const $ = id => document.getElementById(id);
+  const cardOv = $('cardOverlay'), editOv = $('editOverlay');
+  function openOverlay(el) {
+    el.classList.remove('hidden');
+    requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('show')));
+  }
+  function closeOverlay(el) {
+    el.classList.remove('show');
+    setTimeout(() => el.classList.add('hidden'), 360);
+  }
+  function toast(msg) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => el.classList.remove('show'), 2600);
+  }
+  function renderCard() {
+    $('cardTitle').textContent = card.title || '';
+    $('cardBody').textContent = card.body || '';
+    $('cardSign').textContent = card.sign || '';
+    const box = $('cardImages');
+    box.innerHTML = '';
+    (card.images || []).forEach(src => {
+      const img = document.createElement('img');
+      img.src = src;
+      box.appendChild(img);
+    });
+    // 收到的分享版是纯礼物，不显示编辑/分享入口
+    $('cardActions').style.display = isShared ? 'none' : 'flex';
+  }
+  LAUNCH.addEventListener('click', () => { renderCard(); openOverlay(cardOv); });
+  LAUNCH.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); LAUNCH.click(); }
+  });
+  $('closeCard').addEventListener('click', () => closeOverlay(cardOv));
+  cardOv.addEventListener('click', e => { if (e.target === cardOv) closeOverlay(cardOv); });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      if (!editOv.classList.contains('hidden')) closeOverlay(editOv);
+      else if (!cardOv.classList.contains('hidden')) closeOverlay(cardOv);
+    }
+  });
+
+  let draft = null;
+  function renderThumbs() {
+    const box = $('thumbs');
+    box.innerHTML = '';
+    draft.images.forEach((src, i) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'thumb';
+      const img = document.createElement('img');
+      img.src = src;
+      const del = document.createElement('button');
+      del.textContent = '\u00d7';
+      del.title = '移除图片';
+      del.addEventListener('click', () => { draft.images.splice(i, 1); renderThumbs(); });
+      wrap.appendChild(img);
+      wrap.appendChild(del);
+      box.appendChild(wrap);
+    });
+  }
+  $('editBtn').addEventListener('click', () => {
+    draft = {
+      title: card.title || '', body: card.body || '', sign: card.sign || '',
+      images: (card.images || []).slice()
+    };
+    $('inTitle').value = draft.title;
+    $('inBody').value = draft.body;
+    $('inSign').value = draft.sign;
+    renderThumbs();
+    openOverlay(editOv);
+  });
+  $('cancelEdit').addEventListener('click', () => closeOverlay(editOv));
+  editOv.addEventListener('click', e => { if (e.target === editOv) closeOverlay(editOv); });
+  $('inImages').addEventListener('change', e => {
+    Array.from(e.target.files || []).forEach(file => {
+      if (!file.type.startsWith('image/')) return;
+      const reader = new FileReader();
+      reader.onload = ev => {
+        const img = new Image();
+        img.onload = () => {
+          const max = 900;
+          let w = img.width, h = img.height;
+          if (w > max || h > max) {
+            const k = max / Math.max(w, h);
+            w = Math.round(w * k); h = Math.round(h * k);
+          }
+          const c = document.createElement('canvas');
+          c.width = w; c.height = h;
+          c.getContext('2d').drawImage(img, 0, 0, w, h);
+          draft.images.push(c.toDataURL('image/jpeg', 0.78));
+          renderThumbs();
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+    e.target.value = '';
+  });
+  $('saveEdit').addEventListener('click', () => {
+    card = {
+      title: $('inTitle').value.trim() || 'Merry Christmas',
+      body: $('inBody').value,
+      sign: $('inSign').value.trim(),
+      images: draft.images.slice()
+    };
+    saveCard();
+    renderCard();
+    closeOverlay(editOv);
+    toast('已保存');
+  });
+
+  // 生成一份把贺卡内容写死进去的独立 HTML，发给对方打开即是定稿
+  $('shareBtn').addEventListener('click', () => {
+    const clone = document.documentElement.cloneNode(true);
+    // 清掉运行时状态，避免对方打开时残留弹窗或位置
+    clone.querySelectorAll('.overlay').forEach(o => { o.className = 'overlay hidden'; });
+    const l = clone.querySelector('#launcher');
+    if (l) l.removeAttribute('style');
+    ['cardTitle','cardBody','cardSign','cardImages'].forEach(id => {
+      const el = clone.querySelector('#' + id);
+      if (el) el.innerHTML = '';
+    });
+    const actions = clone.querySelector('#cardActions');
+    if (actions) actions.setAttribute('style', 'display:none');
+    const dataEl = clone.querySelector('#cardData');
+    const payload = JSON.stringify(card).replace(/</g, '\\u003c');
+    if (dataEl) dataEl.textContent = payload;
+    const html = '<!DOCTYPE html>\n' + clone.outerHTML;
+    try {
+      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = '圣诞贺卡.html';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      toast('已生成「圣诞贺卡.html」，把它发给想送的人吧');
+    } catch (e) {
+      toast('生成失败，请换个浏览器再试');
+    }
+  });
+})();
+</script>
+</body>
+</html>
