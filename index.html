@@ -9,7 +9,6 @@
   canvas { display: block; }
   .hidden { opacity: 0 !important; pointer-events: none !important; visibility: hidden !important; }
 
-  /* 挂在树上的贺卡挂饰，位置由 JS 每帧跟随 3D 旋转计算 */
   #launcher {
     position: absolute; left: 50%; top: 50%;
     transform: translate(-50%, -50%);
@@ -83,6 +82,19 @@
     background: transparent; color: #8a6d34; font: 400 13px Georgia, serif; cursor: pointer;
   }
   .card-actions button:hover { background: rgba(185,154,94,.12); }
+  .share-bar { display: flex; gap: 8px; margin-top: 16px; }
+  .share-bar[hidden] { display: none; }
+  .share-bar input {
+    flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid rgba(185,154,94,.55);
+    border-radius: 8px; background: #fffaf0; color: #5a4a2f; font: 12px Georgia, serif;
+  }
+  .share-bar button {
+    padding: 8px 14px; border: 1px solid #b99a5e; border-radius: 18px;
+    background: transparent; color: #8a6d34; font: 400 12px Georgia, serif;
+    cursor: pointer; white-space: nowrap;
+  }
+  .share-bar button:hover { background: rgba(185,154,94,.12); }
+  .share-note { margin-top: 8px; text-align: center; font: 11px Georgia, "Microsoft YaHei", serif; color: #9a8355; }
   .editor-panel {
     padding: 26px 28px; border-radius: 14px; color: #ecdfc4;
     background: #101a2b; border: 1px solid rgba(255,205,110,.35);
@@ -137,8 +149,15 @@
     <div class="letter-images" id="cardImages"></div>
     <div class="sign" id="cardSign"></div>
     <div class="card-actions" id="cardActions">
-      <button id="editBtn">✎ 编辑贺卡</button>
-      <button id="shareBtn">↗ 生成分享文件</button>
+      <button id="editBtn">✎ 写贺卡</button>
+      <button id="shareBtn">↗ 生成分享链接</button>
+    </div>
+    <div id="shareArea" hidden>
+      <div class="share-bar">
+        <input type="text" id="linkBox" readonly>
+        <button id="copyLink">复制链接</button>
+      </div>
+      <div class="share-note">把这串链接发给对方，打开就能看到圣诞树和这张贺卡</div>
     </div>
   </div>
 </div>
@@ -178,9 +197,7 @@
   const GREENS = [[46,120,74],[62,150,94],[86,176,110],[34,96,62],[120,196,130]];
   const LIGHTS = [[255,72,72],[255,196,64],[96,180,255],[255,110,200],[255,240,150]];
   const H3 = 380, R3 = 190;
-  // 贺卡挂点在树上的 3D 坐标（相对树中心，随树一起旋转）
   const CARD3D = { x: 55, y: 55, z: 38 };
-  // 礼物盒的 3D 坐标，围着树底摆放，同样随树旋转
   const gifts3D = [
     { x:-72, y:-H3*0.5-16, z: 14, w:26, h:34, c:[220,110,110] },
     { x: 18, y:-H3*0.5-20, z:-10, w:34, h:40, c:[120,190,235] },
@@ -340,7 +357,6 @@
     ctx.globalAlpha = 1;
   }
 
-  // 礼物跟随 3D 旋转：线框礼盒 + 丝带 + 蝴蝶结光点
   function drawGift(it, t, ease) {
     const g = it.gift;
     const w = g.w * it.sc, h = g.h * it.sc;
@@ -425,7 +441,6 @@
       const sc = f / (f + rz) * base;
       arr.push({ p, rz, px: W/2 + rx * sc, py: cy - p.y * sc + rz * sc * 0.13, sc });
     }
-    // 礼物加入同一深度排序，转到树后面时会自然被前面的粒子遮挡
     for (const g of gifts3D) {
       const rx = g.x * cos - g.z * sin;
       const rz = g.x * sin + g.z * cos;
@@ -448,7 +463,6 @@
     drawRibbon(t, cos, sin, cy, f, ease);
     drawTopStar(t, cy, f, ease);
 
-    // 贺卡挂饰跟随 3D 旋转定位
     const crx = CARD3D.x * cos - CARD3D.z * sin;
     const crz = CARD3D.x * sin + CARD3D.z * cos;
     const csc = f / (f + crz) * base;
@@ -480,7 +494,6 @@
   }
   requestAnimationFrame(frame);
 
-  // ===== 贺卡：查看 / 编辑 / 生成可转发的独立文件 =====
   const KEY = 'xmas-card-v1';
   const DEFAULT_CARD = {
     title: 'Merry Christmas',
@@ -488,9 +501,60 @@
     sign: '—— 一直惦记你的人',
     images: []
   };
+
+  // ===== 分享链接编解码：内容 gzip 压缩后放进 URL 的 #d= 里 =====
+  function utf8ToB64(s) {
+    const b = new TextEncoder().encode(s);
+    let x = ''; b.forEach(v => x += String.fromCharCode(v));
+    return btoa(x);
+  }
+  function b64ToUtf8(s) {
+    const b = Uint8Array.from(atob(s), c => c.charCodeAt(0));
+    return new TextDecoder().decode(b);
+  }
+  function bytesToB64url(b) {
+    let x = ''; b.forEach(v => x += String.fromCharCode(v));
+    return btoa(x).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function b64urlToBytes(s) {
+    s = s.replace(/-/g, '+').replace(/_/g, '/');
+    while (s.length % 4) s += '=';
+    return Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  }
+  async function gzipText(str) {
+    try {
+      if (!window.CompressionStream) return null;
+      const cs = new CompressionStream('gzip'), w = cs.writable.getWriter();
+      w.write(new TextEncoder().encode(str)); w.close();
+      return bytesToB64url(new Uint8Array(await new Response(cs.readable).arrayBuffer()));
+    } catch (e) { return null; }
+  }
+  async function gunzipText(s) {
+    const ds = new DecompressionStream('gzip'), w = ds.writable.getWriter();
+    w.write(b64urlToBytes(s)); w.close();
+    return new TextDecoder().decode(await new Response(ds.readable).arrayBuffer());
+  }
+  function sanitizeCard(s) {
+    const o = {};
+    if (typeof s.title === 'string') o.title = s.title.slice(0, 80);
+    if (typeof s.body === 'string') o.body = s.body.slice(0, 6000);
+    if (typeof s.sign === 'string') o.sign = s.sign.slice(0, 80);
+    if (Array.isArray(s.images)) o.images = s.images.filter(x => typeof x === 'string' && x.indexOf('data:image/') === 0).slice(0, 12);
+    return o;
+  }
+  async function loadFromHash() {
+    const m = location.hash.match(/#d=([^&]+)/);
+    if (!m) return null;
+    try {
+      const json = m[1].startsWith('z.') ? await gunzipText(m[1].slice(2)) : b64ToUtf8(m[1]);
+      const parsed = JSON.parse(json);
+      if (!parsed || typeof parsed !== 'object') return null;
+      return Object.assign({}, DEFAULT_CARD, sanitizeCard(parsed));
+    } catch (e) { return null; }
+  }
+
   let isShared = false;
   function loadCard() {
-    // 分享版：内容直接内嵌在文件里，对方打开就是定稿
     try {
       const el = document.getElementById('cardData');
       if (el && el.textContent.trim()) {
@@ -501,7 +565,6 @@
         }
       }
     } catch (e) { /* 内嵌数据无效则忽略 */ }
-    // 自己的版本：读本机保存的内容
     try {
       const raw = localStorage.getItem(KEY);
       if (raw) return Object.assign({}, DEFAULT_CARD, JSON.parse(raw));
@@ -509,6 +572,11 @@
     return Object.assign({}, DEFAULT_CARD);
   }
   let card = loadCard();
+  // 对方打开带内容的链接：覆盖本地内容，并进入只读模式
+  (async () => {
+    const fromLink = await loadFromHash();
+    if (fromLink) { card = fromLink; isShared = true; renderCard(); }
+  })();
   function saveCard() {
     try { localStorage.setItem(KEY, JSON.stringify(card)); }
     catch (e) { toast('浏览器存储空间不足，内容可能未能保存。可以少放几张图片。'); }
@@ -541,8 +609,8 @@
       img.src = src;
       box.appendChild(img);
     });
-    // 收到的分享版是纯礼物，不显示编辑/分享入口
     $('cardActions').style.display = isShared ? 'none' : 'flex';
+    if (isShared) $('shareArea').hidden = true;
   }
   LAUNCH.addEventListener('click', () => { renderCard(); openOverlay(cardOv); });
   LAUNCH.addEventListener('keydown', e => {
@@ -595,7 +663,8 @@
       reader.onload = ev => {
         const img = new Image();
         img.onload = () => {
-          const max = 900;
+          // 链接分享模式下图片会撑长网址，压到 720px 以控制长度
+          const max = 720;
           let w = img.width, h = img.height;
           if (w > max || h > max) {
             const k = max / Math.max(w, h);
@@ -604,7 +673,7 @@
           const c = document.createElement('canvas');
           c.width = w; c.height = h;
           c.getContext('2d').drawImage(img, 0, 0, w, h);
-          draft.images.push(c.toDataURL('image/jpeg', 0.78));
+          draft.images.push(c.toDataURL('image/jpeg', 0.7));
           renderThumbs();
         };
         img.src = ev.target.result;
@@ -626,36 +695,27 @@
     toast('已保存');
   });
 
-  // 生成一份把贺卡内容写死进去的独立 HTML，发给对方打开即是定稿
-  $('shareBtn').addEventListener('click', () => {
-    const clone = document.documentElement.cloneNode(true);
-    // 清掉运行时状态，避免对方打开时残留弹窗或位置
-    clone.querySelectorAll('.overlay').forEach(o => { o.className = 'overlay hidden'; });
-    const l = clone.querySelector('#launcher');
-    if (l) l.removeAttribute('style');
-    ['cardTitle','cardBody','cardSign','cardImages'].forEach(id => {
-      const el = clone.querySelector('#' + id);
-      if (el) el.innerHTML = '';
+  $('shareBtn').addEventListener('click', async () => {
+    const json = JSON.stringify({
+      title: card.title || '', body: card.body || '',
+      sign: card.sign || '', images: card.images || []
     });
-    const actions = clone.querySelector('#cardActions');
-    if (actions) actions.setAttribute('style', 'display:none');
-    const dataEl = clone.querySelector('#cardData');
-    const payload = JSON.stringify(card).replace(/</g, '\\u003c');
-    if (dataEl) dataEl.textContent = payload;
-    const html = '<!DOCTYPE html>\n' + clone.outerHTML;
+    const gz = await gzipText(json);
+    const data = gz ? 'z.' + gz : utf8ToB64(json);
+    const base = location.href.split('#')[0];
+    const url = base + '#d=' + data;
+    $('linkBox').value = url;
+    $('shareArea').hidden = false;
+    toast(url.length > 8000 ? '链接较长，图片多可能被聊天软件截断，建议少放图片' : '链接已生成，复制发给对方吧');
+  });
+  $('copyLink').addEventListener('click', async () => {
+    const text = $('linkBox').value;
     try {
-      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = '圣诞贺卡.html';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
-      toast('已生成「圣诞贺卡.html」，把它发给想送的人吧');
+      await navigator.clipboard.writeText(text);
+      toast('链接已复制，发给对方吧');
     } catch (e) {
-      toast('生成失败，请换个浏览器再试');
+      $('linkBox').select ? $('linkBox').select() : $('linkBox').setSelectionRange(0, text.length);
+      toast('请手动复制选中的链接');
     }
   });
 })();
